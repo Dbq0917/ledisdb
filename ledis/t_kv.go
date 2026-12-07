@@ -95,8 +95,9 @@ func (db *DB) incr(key []byte, delta int64) (int64, error) {
 	return n, err
 }
 
-//	ps : here just focus on deleting the key-value data,
-//		 any other likes expire is ignore.
+// ps : here just focus on deleting the key-value data,
+//
+//	any other likes expire is ignore.
 func (db *DB) delete(t *batch, key []byte) int64 {
 	key = db.encodeKVKey(key)
 	t.Delete(key)
@@ -112,7 +113,7 @@ func (db *DB) setExpireAt(key []byte, when int64) (int64, error) {
 		return 0, err
 	}
 
-	db.expireAt(t, KVType, key, when)
+	db.expireAtOrDelete(t, KVType, key, when, db.delete)
 	if err := t.Commit(); err != nil {
 		return 0, err
 	}
@@ -369,19 +370,11 @@ func (db *DB) flush() (drop int64, err error) {
 
 // Expire expires the data.
 func (db *DB) Expire(key []byte, duration int64) (int64, error) {
-	if duration <= 0 {
-		return 0, errExpireValue
-	}
-
 	return db.setExpireAt(key, time.Now().Unix()+duration)
 }
 
 // ExpireAt expires the data at when.
 func (db *DB) ExpireAt(key []byte, when int64) (int64, error) {
-	if when <= time.Now().Unix() {
-		return 0, errExpireValue
-	}
-
 	return db.setExpireAt(key, when)
 }
 

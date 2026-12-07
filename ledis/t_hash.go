@@ -148,8 +148,9 @@ func (db *DB) hSetItem(key []byte, field []byte, value []byte) (int64, error) {
 	return n, nil
 }
 
-//	ps : here just focus on deleting the hash data,
-//		 any other likes expire is ignore.
+// ps : here just focus on deleting the hash data,
+//
+//	any other likes expire is ignore.
 func (db *DB) hDelete(t *batch, key []byte) int64 {
 	sk := db.hEncodeSizeKey(key)
 	start := db.hEncodeStartKey(key)
@@ -176,7 +177,7 @@ func (db *DB) hExpireAt(key []byte, when int64) (int64, error) {
 		return 0, err
 	}
 
-	db.expireAt(t, HashType, key, when)
+	db.expireAtOrDelete(t, HashType, key, when, db.hDelete)
 	if err := t.Commit(); err != nil {
 		return 0, err
 	}
@@ -498,19 +499,11 @@ func (db *DB) hFlush() (drop int64, err error) {
 
 // HExpire expires the data with duration.
 func (db *DB) HExpire(key []byte, duration int64) (int64, error) {
-	if duration <= 0 {
-		return 0, errExpireValue
-	}
-
 	return db.hExpireAt(key, time.Now().Unix()+duration)
 }
 
 // HExpireAt expires the data at time when.
 func (db *DB) HExpireAt(key []byte, when int64) (int64, error) {
-	if when <= time.Now().Unix() {
-		return 0, errExpireValue
-	}
-
 	return db.hExpireAt(key, when)
 }
 

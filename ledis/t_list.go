@@ -326,8 +326,9 @@ func (db *DB) ltrim(key []byte, trimSize, whereSeq int32) (int32, error) {
 	return trimEndSeq - trimStartSeq + 1, err
 }
 
-//	ps : here just focus on deleting the list data,
-//		 any other likes expire is ignore.
+// ps : here just focus on deleting the list data,
+//
+//	any other likes expire is ignore.
 func (db *DB) lDelete(t *batch, key []byte) int64 {
 	mk := db.lEncodeMetaKey(key)
 
@@ -413,7 +414,7 @@ func (db *DB) lExpireAt(key []byte, when int64) (int64, error) {
 		return 0, err
 	}
 
-	db.expireAt(t, ListType, key, when)
+	db.expireAtOrDelete(t, ListType, key, when, db.lDelete)
 	if err := t.Commit(); err != nil {
 		return 0, err
 	}
@@ -640,19 +641,11 @@ func (db *DB) lFlush() (drop int64, err error) {
 
 // LExpire expires the list.
 func (db *DB) LExpire(key []byte, duration int64) (int64, error) {
-	if duration <= 0 {
-		return 0, errExpireValue
-	}
-
 	return db.lExpireAt(key, time.Now().Unix()+duration)
 }
 
 // LExpireAt expires the list at when.
 func (db *DB) LExpireAt(key []byte, when int64) (int64, error) {
-	if when <= time.Now().Unix() {
-		return 0, errExpireValue
-	}
-
 	return db.lExpireAt(key, when)
 }
 

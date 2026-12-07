@@ -12,6 +12,8 @@ import (
 var m sync.Mutex
 
 type adaptor struct {
+	dataType DataType
+
 	set    func([]byte, []byte) (int64, error)
 	del    func([]byte) (int64, error)
 	exists func([]byte) (int64, error)
@@ -25,6 +27,7 @@ type adaptor struct {
 
 func kvAdaptor(db *DB) *adaptor {
 	adp := new(adaptor)
+	adp.dataType = KV
 	adp.showIdent = func() string {
 		return "kv-adptor"
 	}
@@ -44,6 +47,7 @@ func kvAdaptor(db *DB) *adaptor {
 
 func listAdaptor(db *DB) *adaptor {
 	adp := new(adaptor)
+	adp.dataType = LIST
 	adp.showIdent = func() string {
 		return "list-adptor"
 	}
@@ -80,6 +84,7 @@ func listAdaptor(db *DB) *adaptor {
 
 func hashAdaptor(db *DB) *adaptor {
 	adp := new(adaptor)
+	adp.dataType = HASH
 	adp.showIdent = func() string {
 		return "hash-adptor"
 	}
@@ -118,6 +123,7 @@ func hashAdaptor(db *DB) *adaptor {
 
 func zsetAdaptor(db *DB) *adaptor {
 	adp := new(adaptor)
+	adp.dataType = ZSET
 	adp.showIdent = func() string {
 		return "zset-adptor"
 	}
@@ -157,6 +163,7 @@ func zsetAdaptor(db *DB) *adaptor {
 
 func setAdaptor(db *DB) *adaptor {
 	adp := new(adaptor)
+	adp.dataType = SET
 	adp.showIdent = func() string {
 		return "set-adaptor"
 	}
@@ -264,14 +271,21 @@ func TestExpire(t *testing.T) {
 			t.Fatal(ident, ok)
 		}
 
-		//	err - duration is zero
-		if ok, err := entry.expire(k, 0); err == nil || ok != 0 {
+		//	duration is zero, delete the key immediately
+		if ok, err := entry.expire(k, 0); err != nil || ok != 1 {
 			t.Fatal(ident, fmt.Sprintf("res = %d, err = %s", ok, err))
 		}
+		if exists, _ := entry.exists(k); exists != 0 {
+			t.Fatal(ident, exists)
+		}
 
-		//	err - duration is negative
-		if ok, err := entry.expire(k, -10); err == nil || ok != 0 {
+		//	duration is negative, delete the key immediately
+		entry.set(k, []byte("1"))
+		if ok, err := entry.expire(k, -10); err != nil || ok != 1 {
 			t.Fatal(ident, fmt.Sprintf("res = %d, err = %s", ok, err))
+		}
+		if exists, _ := entry.exists(k); exists != 0 {
+			t.Fatal(ident, exists)
 		}
 	}
 }
@@ -300,14 +314,97 @@ func TestExpireAt(t *testing.T) {
 			t.Fatal(ident, ok)
 		}
 
-		//	err - expire with the current time
-		if ok, err := entry.expireAt(k, now); err == nil || ok != 0 {
+		//	expire with the current time, delete the key immediately
+		if ok, err := entry.expireAt(k, now); err != nil || ok != 1 {
+			t.Fatal(ident, fmt.Sprintf("res = %d, err = %s", ok, err))
+		}
+		if exists, _ := entry.exists(k); exists != 0 {
+			t.Fatal(ident, exists)
+		}
+
+		//	expire with the time before, delete the key immediately
+		entry.set(k, []byte("1"))
+		if ok, err := entry.expireAt(k, now-5); err != nil || ok != 1 {
+			t.Fatal(ident, fmt.Sprintf("res = %d, err = %s", ok, err))
+		}
+		if exists, _ := entry.exists(k); exists != 0 {
+			t.Fatal(ident, exists)
+		}
+	}
+}
+
+func hasKey(keys [][]byte, key []byte) bool {
+	for _, k := range keys {
+		if string(k) == string(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestExpirePastDeletesKeyAndIndexes(t *testing.T) {
+	db := getTestDB()
+	m.Lock()
+	defer m.Unlock()
+
+	k := []byte("expire_past")
+	now := time.Now().Unix()
+	future := now + 100
+
+	dbEntries := allAdaptors(db)
+	for _, entry := range dbEntries {
+		ident := entry.showIdent()
+
+		if _, err := entry.set(k, []byte("1")); err != nil {
+			t.Fatal(ident, err)
+		}
+		if ok, err := entry.expireAt(k, future); err != nil || ok != 1 {
 			t.Fatal(ident, fmt.Sprintf("res = %d, err = %s", ok, err))
 		}
 
-		//	err - expire with the time before
-		if ok, err := entry.expireAt(k, now-5); err == nil || ok != 0 {
+		if keys, err := db.Scan(entry.dataType, nil, 10, true, ""); err != nil {
+			t.Fatal(ident, err)
+		} else if !hasKey(keys, k) {
+			t.Fatal(ident, "key not found before expiration")
+		}
+
+		if ok, err := entry.expireAt(k, now-1); err != nil || ok != 1 {
 			t.Fatal(ident, fmt.Sprintf("res = %d, err = %s", ok, err))
+		}
+		if exists, err := entry.exists(k); err != nil || exists != 0 {
+			t.Fatal(ident, exists, err)
+		}
+		if ttl, err := entry.ttl(k); err != nil || ttl != -1 {
+			t.Fatal(ident, ttl, err)
+		}
+
+		if keys, err := db.Scan(entry.dataType, nil, 10, true, ""); err != nil {
+			t.Fatal(ident, err)
+		} else if hasKey(keys, k) {
+			t.Fatal(ident, "key found after expiration")
+		}
+
+		storeType, err := getDataStoreType(entry.dataType)
+		if err != nil {
+			t.Fatal(ident, err)
+		}
+
+		if v, err := db.bucket.Get(db.expEncodeMetaKey(storeType, k)); err != nil {
+			t.Fatal(ident, err)
+		} else if v != nil {
+			t.Fatal(ident, "expire meta not deleted")
+		}
+		if v, err := db.bucket.Get(db.expEncodeTimeKey(storeType, k, future)); err != nil {
+			t.Fatal(ident, err)
+		} else if v != nil {
+			t.Fatal(ident, "expire time not deleted")
+		}
+
+		if _, err := entry.set(k, []byte("2")); err != nil {
+			t.Fatal(ident, err)
+		}
+		if ttl, err := entry.ttl(k); err != nil || ttl != -1 {
+			t.Fatal(ident, ttl, err)
 		}
 	}
 }

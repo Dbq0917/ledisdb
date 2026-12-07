@@ -95,10 +95,25 @@ func (db *DB) expireAt(t *batch, dataType byte, key []byte, when int64) {
 	mk := db.expEncodeMetaKey(dataType, key)
 	tk := db.expEncodeTimeKey(dataType, key, when)
 
+	if oldWhen, err := Int64(db.bucket.Get(mk)); err == nil && oldWhen != 0 {
+		t.Delete(db.expEncodeTimeKey(dataType, key, oldWhen))
+	}
+
 	t.Put(tk, mk)
 	t.Put(mk, PutInt64(when))
 
 	db.ttlChecker.setNextCheckTime(when, false)
+}
+
+func (db *DB) expireAtOrDelete(t *batch, dataType byte, key []byte, when int64,
+	deleteFunc func(*batch, []byte) int64) {
+	if when <= time.Now().Unix() {
+		deleteFunc(t, key)
+		db.rmExpire(t, dataType, key)
+		return
+	}
+
+	db.expireAt(t, dataType, key, when)
 }
 
 func (db *DB) ttl(dataType byte, key []byte) (t int64, err error) {

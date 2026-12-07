@@ -181,7 +181,7 @@ func (db *DB) sExpireAt(key []byte, when int64) (int64, error) {
 	if scnt, err := db.SCard(key); err != nil || scnt == 0 {
 		return 0, err
 	}
-	db.expireAt(t, SetType, key, when)
+	db.expireAtOrDelete(t, SetType, key, when, db.sDelete)
 	if err := t.Commit(); err != nil {
 		return 0, err
 	}
@@ -598,20 +598,12 @@ func (db *DB) SMclear(keys ...[]byte) (int64, error) {
 
 // SExpire expires the set.
 func (db *DB) SExpire(key []byte, duration int64) (int64, error) {
-	if duration <= 0 {
-		return 0, errExpireValue
-	}
-
 	return db.sExpireAt(key, time.Now().Unix()+duration)
 
 }
 
 // SExpireAt expires the set at when.
 func (db *DB) SExpireAt(key []byte, when int64) (int64, error) {
-	if when <= time.Now().Unix() {
-		return 0, errExpireValue
-	}
-
 	return db.sExpireAt(key, when)
 
 }

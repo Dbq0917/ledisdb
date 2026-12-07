@@ -305,7 +305,7 @@ func (db *DB) zExpireAt(key []byte, when int64) (int64, error) {
 		return 0, err
 	}
 
-	db.expireAt(t, ZSetType, key, when)
+	db.expireAtOrDelete(t, ZSetType, key, when, db.zDelete)
 	if err := t.Commit(); err != nil {
 		return 0, err
 	}
@@ -797,19 +797,11 @@ func (db *DB) zFlush() (drop int64, err error) {
 
 // ZExpire expires the zset.
 func (db *DB) ZExpire(key []byte, duration int64) (int64, error) {
-	if duration <= 0 {
-		return 0, errExpireValue
-	}
-
 	return db.zExpireAt(key, time.Now().Unix()+duration)
 }
 
 // ZExpireAt expires the zset at when.
 func (db *DB) ZExpireAt(key []byte, when int64) (int64, error) {
-	if when <= time.Now().Unix() {
-		return 0, errExpireValue
-	}
-
 	return db.zExpireAt(key, when)
 }
 
